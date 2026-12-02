@@ -1,4 +1,20 @@
-# 小米 OCR 本地客户端（便携版）
+<p align="center">
+  <a href="../../releases/latest"><img alt="download" src="https://img.shields.io/github/v/release/846961548/xiaomi-ocr-do-it?style=for-the-badge&color=2ea44f"></a>
+  <a href="../../releases/latest"><img alt="size" src="https://img.shields.io/badge/zip-507%20MB-blue?style=for-the-badge"></a>
+  <img alt="platform" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4?style=for-the-badge">
+  <img alt="license" src="https://img.shields.io/badge/license-MIT-green?style=for-the-badge">
+</p>
+
+<h1 align="center">小米 OCR 本地客户端（便携版）</h1>
+
+<p align="center">票据 / 表格识别，<b>全程只在本机推理</b>，不经过任何云服务。</p>
+
+<p align="center"><b><a href="../../releases/latest">⬇ 直接下载（507 MB，免安装）</a></b><br>
+解压 → 双击 <code>启动.bat</code> → 浏览器自动打开</p>
+
+<p align="center"><b>中文</b> · <a href="README.en.md">English</a></p>
+
+---
 
 一个**只在本机运行**的票据/表格识别客户端。图片交给本机的 Ollama 模型识别，不经过任何网站、云服务或第三方 API；所有请求都只发往 `127.0.0.1`，页面不引用任何外部字体或 CDN。
 
@@ -6,7 +22,7 @@ Windows 便携包，解压双击即用，不需要装 Python。
 
 ## 下载
 
-到 [Releases](../../releases) 下载 `小米OCR便携版.zip`（约 507 MB）。
+到 [Releases](../../releases) 下载 `xiaomi-ocr-portable.zip`（约 507 MB）。
 
 解压后约 1.15 GB，第一次运行会提示下载识别模型（约 1.8 GB，只下一次），之后完全离线。
 
