@@ -28,11 +28,11 @@ It unpacks to about 1.15 GB. On first run it asks to download the OCR model (abo
 
 ## What it solves
 
-Turning photos of insurance settlement statements, invoices and expense forms into a spreadsheet by hand is slow and error-prone. This tool:
+Turning photos of invoices, expense forms and other business documents into a spreadsheet by hand is slow and error-prone. This tool:
 
 - queues dozens of images at once and processes them sequentially;
-- turns each document into one row with fields: name, age, personnel category, visit type, hospital, inpatient days, admission / discharge / settlement dates, total cost, pooled-fund payment, large-amount payment, civil-servant subsidy, account payment, fund total, employer, ID number, voucher number;
-- runs **three automatic consistency checks** — `fund total = pooled + civil-servant + large-amount + account` and `total cost = entered-pool + class-B self-pay + self-pay` — and highlights rows that do not add up;
+- turns each document into one row: dates, amounts, document numbers, names, organisations, day counts and other common fields;
+- runs **two amount checks** — line items vs. total, and payment components vs. grand total — and highlights rows that do not add up;
 - exports Excel (detail / per-person summary / notes), optionally in **your own column order**;
 - click any row in the table and the matching document is magnified on the right, with the **exact cell** for that field outlined, so you can verify field by field;
 - generic table mode: any report screenshot or PDF is turned into a previewable table.
@@ -90,7 +90,7 @@ Fields are located with two coordinate systems: the normalised region boxes retu
 ## Known limitations
 
 - Windows 10/11 x64 only.
-- The voucher field rules are tuned for one layout family (Jilin Province medical-insurance payment vouchers). For other layouts use generic table mode, or edit `LABEL_ALIASES` in `src/server.py`.
+- The voucher field rules are tuned for one fixed layout family. For other layouts use generic table mode, or edit `LABEL_ALIASES` in `src/server.py`.
 - A 0.8B model still makes mistakes — that is why there are consistency checks and a manual review UI. Review the highlighted rows before exporting.
 - The model `longwayxu/xiaomi-ocr-0:bf16` is published by a third party under its own licence; this repository neither bundles nor redistributes its weights.
 
