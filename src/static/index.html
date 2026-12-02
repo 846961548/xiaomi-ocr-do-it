@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小米 OCR 本地客户端</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="dot"></span>
+    <h1>小米 OCR 本地客户端</h1>
+    <span class="tag">全离线 · 仅 127.0.0.1</span>
+  </div>
+  <div class="status">
+    <span id="modelChip" class="chip chip-wait">检查本地模型…</span>
+    <button id="startModelBtn" class="btn btn-ghost" hidden>启动本地模型</button>
+  </div>
+</header>
+
+<main>
+  <aside class="panel">
+    <div id="dropzone" class="dropzone">
+      <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true">
+        <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"
+              fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <p class="dz-title">把图片拖到这里</p>
+      <p class="dz-sub">或 <a href="#" id="pickFiles">选择文件</a> · <a href="#" id="pickDir">选择整个文件夹</a></p>
+      <p class="dz-hint">jpg / png / webp / bmp / tif / pdf，可多选</p>
+      <input type="file" id="fileInput" multiple accept="image/*,.pdf" hidden>
+      <input type="file" id="dirInput" webkitdirectory directory multiple hidden>
+    </div>
+
+    <div class="field">
+      <div class="field-label">识别模式</div>
+      <label class="mode">
+        <input type="radio" name="mode" value="voucher" checked>
+        <span><b>票据汇总</b><em>医保/发票凭证 → 每张一行</em></span>
+      </label>
+      <label class="mode">
+        <input type="radio" name="mode" value="tables">
+        <span><b>通用表格</b><em>任意文档 → 每图一个工作表</em></span>
+      </label>
+    </div>
+
+    <div class="field">
+      <div class="field-label">表头 <span class="muted">可选</span>
+        <button id="headerClear" class="link" hidden>恢复默认</button>
+      </div>
+      <textarea id="headerInput" class="header-input" rows="3"
+                placeholder="粘贴你的表头：一行一个，或用逗号分隔"></textarea>
+      <div class="header-actions">
+        <button id="headerApply" class="btn btn-ghost">应用</button>
+        <label class="btn btn-ghost file-btn">读取表格
+          <input type="file" id="headerFile" accept=".xlsx,.csv,.txt" hidden>
+        </label>
+      </div>
+      <div class="header-map" id="headerMap" hidden></div>
+    </div>
+
+    <div class="field grow">
+      <div class="field-label">待识别文件 <span id="fileCount" class="muted">0</span>
+        <button id="clearBtn" class="link">清空</button>
+      </div>
+      <ul id="fileList" class="filelist"></ul>
+    </div>
+
+    <button id="runBtn" class="btn btn-primary" disabled>开始识别</button>
+    <div class="progress" id="progressWrap" hidden>
+      <div class="bar"><i id="progressBar"></i></div>
+      <div class="progress-text"><span id="progressText">准备中…</span><span id="progressPct">0%</span></div>
+    </div>
+    <p class="privacy">图片只交给本机 Ollama（127.0.0.1:11434）识别，不上传任何服务器。</p>
+  </aside>
+
+  <section class="panel result">
+    <div class="result-head">
+      <div class="result-title">
+        <h2 id="resultTitle">识别结果</h2>
+        <span id="resultMeta" class="muted"></span>
+      </div>
+      <div class="result-actions">
+        <button id="addRowBtn" class="btn btn-ghost" hidden>＋ 空行</button>
+        <button id="exportCsvBtn" class="btn btn-ghost" disabled>导出 CSV</button>
+        <button id="exportBtn" class="btn btn-primary" disabled>导出 Excel</button>
+      </div>
+    </div>
+
+    <div class="hint" id="hint">
+      尚无结果。左侧加入图片后点「开始识别」；单据类图片请用「票据汇总」模式。
+    </div>
+
+    <div class="result-body">
+      <div class="table-wrap" id="tableWrap" hidden>
+        <table id="grid"></table>
+      </div>
+
+      <div class="table-wrap" id="rawWrap" hidden>
+        <div id="rawTables"></div>
+      </div>
+
+      <aside class="preview" id="preview" hidden>
+        <div class="preview-head">
+          <span class="preview-title" id="previewName">原图</span>
+          <button class="link" id="viewToggle" hidden>整图</button>
+          <label class="chk"><input type="checkbox" id="showBoxes" checked><span>区域</span></label>
+          <button class="link" id="previewClose">收起</button>
+        </div>
+        <div class="preview-badge" id="previewBadge" hidden></div>
+        <div class="preview-stage" id="previewStage">
+          <canvas class="preview-crop" id="previewCrop" hidden></canvas>
+          <div class="preview-canvas" id="previewCanvas" title="点一下放大 / 还原">
+            <img id="previewImg" alt="">
+            <div class="boxes" id="previewBoxes"></div>
+          </div>
+        </div>
+        <div class="legend">
+          <span><i class="sw sw-table"></i>表格</span>
+          <span><i class="sw sw-text"></i>文字</span>
+          <span id="previewTip" class="muted"></span>
+        </div>
+      </aside>
+    </div>
+
+    <div class="foot">
+      <span id="checkSummary" class="muted"></span>
+    </div>
+  </section>
+</main>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-box">
+    <div class="modal-head">
+      <h3 id="modalTitle">识别原文</h3>
+      <button class="btn btn-ghost" id="modalClose">关闭</button>
+    </div>
+    <pre id="modalBody"></pre>
+  </div>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

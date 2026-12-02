@@ -1,0 +1,19 @@
+# 忽略构建产物与本机运行数据
+release/
+build/
+*.zip
+*.log
+
+# 客户端运行期目录
+app/runtime/
+runtime/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# 编辑器
+.vs/
+.idea/
+.vscode/
