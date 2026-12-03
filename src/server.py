@@ -811,6 +811,7 @@ STATE = {
     "message": "",
     "header": [],      # 用户自定义表头（原样保留顺序与文字）
     "mapping": [],     # [{"header": 用户表头, "key": 内部字段或 None, "score": 0-1}]
+    "cancel": threading.Event(),   # 置位后，正在跑的任务会在当前这张跑完后停下
 }
 PUBLIC_FILE_KEYS = ("name", "status", "seconds", "error", "row", "tables", "regions", "grid", "size")
 
@@ -827,6 +828,7 @@ def _snapshot() -> dict:
                     "header": header, "mapping": mapping, "columns": columns}
         return {
             "running": STATE["running"],
+            "stopping": STATE["cancel"].is_set(),
             "mode": job["mode"],
             "started": job.get("started"),
             "finished": job.get("finished"),
@@ -847,6 +849,15 @@ def run_job(paths: list[Path], mode: str):
         job = STATE["job"]
 
     for index, path in enumerate(paths):
+        cancel = STATE["cancel"]
+        if cancel.is_set():
+            # 用户点了停止：剩下的直接标成已停止，不再调模型
+            with JOB_LOCK:
+                for entry in job["files"][index:]:
+                    if entry.get("status") in ("pending", "running"):
+                        entry["status"] = "cancelled"
+                        entry["error"] = "已停止"
+            break
         with JOB_LOCK:
             entry = job["files"][index]
             entry["status"] = "running"
@@ -899,9 +910,12 @@ def run_job(paths: list[Path], mode: str):
             traceback.print_exc()
 
     with JOB_LOCK:
+        cancelled = STATE["cancel"].is_set()
         STATE["running"] = False
-        STATE["message"] = "已完成"
+        STATE["message"] = "已停止" if cancelled else "已完成"
         job["finished"] = datetime.now().strftime("%H:%M:%S")
+        if cancelled:
+            job["cancelled"] = True
 
 
 # ---------------------------------------------------------------- Excel
@@ -929,6 +943,44 @@ def _export_spec() -> list[dict] | None:
     if len(mapping) != len(header):
         mapping = auto_map(header, [c["name"] for c in columns_from_rows(_current_rows())])
     return mapping
+
+
+def _focus_table_bbox(regions: list[dict] | None) -> list[float] | None:
+    """挑出“单据正文”那块表格：多张表时取最靠右的（左边常是查询列表）。"""
+    tables = [r for r in (regions or [])
+              if r.get("bucket") == "table" and isinstance(r.get("bbox"), (list, tuple)) and len(r["bbox"]) == 4]
+    if not tables:
+        return None
+
+    def area(b):
+        return max(0, b[2] - b[0]) * max(0, b[3] - b[1])
+
+    best = sorted(tables, key=lambda r: (r["bbox"][0], area(r["bbox"])), reverse=True)[0]
+    return [float(v) for v in best["bbox"]]
+
+
+def crop_region(path: Path, bbox: list[float] | None, pad: float = 0.02) -> bytes:
+    """把识别出来的表格区域裁成 jpg；没有 bbox 就整张图。"""
+    from PIL import Image
+
+    img = Image.open(path)
+    img = img.convert("RGB")
+    width, height = img.size
+    if bbox:
+        x1, y1, x2, y2 = bbox
+        dx = (x2 - x1) * pad
+        dy = (y2 - y1) * pad
+        left = max(0.0, (x1 - dx) / 1000 * width)
+        top = max(0.0, (y1 - dy) / 1000 * height)
+        right = min(float(width), (x2 + dx) / 1000 * width)
+        bottom = min(float(height), (y2 + dy) / 1000 * height)
+        if right - left < 20 or bottom - top < 20:
+            left, top, right, bottom = 0, 0, width, height
+    else:
+        left, top, right, bottom = 0, 0, width, height
+    out = io.BytesIO()
+    img.crop((int(left), int(top), int(right), int(bottom))).save(out, "JPEG", quality=92)
+    return out.getvalue()
 
 
 def _workbook_voucher(rows: list[dict], spec: list[dict] | None = None) -> bytes:
@@ -1317,6 +1369,7 @@ class Handler(BaseHTTPRequestHandler):
                     _json_response(self, {"ok": False, "detail": "已有任务在跑"}, 409)
                     return
                 STATE["mode"] = mode
+                STATE["cancel"] = threading.Event()
                 STATE["job"] = {
                     "mode": mode,
                     "started": datetime.now().strftime("%H:%M:%S"),
@@ -1329,6 +1382,16 @@ class Handler(BaseHTTPRequestHandler):
                 STATE["message"] = "排队中…"
             threading.Thread(target=run_job, args=(paths, mode), daemon=True).start()
             _json_response(self, {"ok": True, "count": len(paths)})
+            return
+
+        if path == "/api/stop":
+            with JOB_LOCK:
+                if not STATE["running"]:
+                    _json_response(self, {"ok": False, "detail": "当前没有在跑的任务"}, 400)
+                    return
+                STATE["cancel"].set()
+                STATE["message"] = "正在停止（当前这张跑完就停）…"
+            _json_response(self, {"ok": True})
             return
 
         if path == "/api/startup":
@@ -1378,13 +1441,14 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/export":
             mode = payload.get("mode") or STATE["mode"]
+            with_crops = bool(payload.get("with_crops"))
             if mode == "voucher":
                 rows = payload.get("rows") or []
                 if not rows:
                     _json_response(self, {"ok": False, "detail": "没有数据"}, 400)
                     return
                 data = _workbook_voucher(rows, _export_spec())
-                filename = f"票据汇总_{datetime.now():%Y%m%d}.xlsx"
+                filename = f"单据汇总_{datetime.now():%Y%m%d}.xlsx"
             else:
                 with JOB_LOCK:
                     files = list(STATE["job"]["files"]) if STATE["job"] else []
@@ -1393,11 +1457,36 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 data = _workbook_tables(files)
                 filename = f"识别表格_{datetime.now():%Y%m%d}.xlsx"
+
+            content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            if with_crops:
+                # 勾了“附带区域图”：xlsx + 每张的裁切图一起打进 zip
+                import zipfile
+
+                with JOB_LOCK:
+                    files = list(STATE["job"]["files"]) if STATE["job"] else []
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                    zf.writestr(filename, data)
+                    for item in files:
+                        row = item.get("row") or item.get("regions")
+                        src = Path(item.get("path") or "")
+                        if not row or not src.is_file() or src.suffix.lower() in PDF_EXT:
+                            continue
+                        try:
+                            image = crop_region(src, _focus_table_bbox(item.get("regions")))
+                        except Exception as exc:  # 单张裁图失败不影响导出
+                            print("[crop] 跳过", src.name, exc, file=sys.stderr)
+                            continue
+                        zf.writestr(f"crops/{src.stem}_区域.jpg", image)
+                data = buf.getvalue()
+                filename = filename.rsplit(".", 1)[0] + "_含区域图.zip"
+                content_type = "application/zip"
+
             EXPORTS.mkdir(parents=True, exist_ok=True)
             (EXPORTS / filename).write_bytes(data)
             self.send_response(200)
-            self.send_header("Content-Type",
-                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Disposition",
                              "attachment; filename*=UTF-8''" + urllib.parse.quote(filename))
             self.send_header("Content-Length", str(len(data)))

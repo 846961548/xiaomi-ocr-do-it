@@ -35,6 +35,7 @@
     zoom: 1.6,        // 局部放大倍数（看清小字）
     cropArea: null,   // 当前裁剪区域
     cropCell: null,   // 当前高亮的格子
+    stopping: false,  // 已请求停止，等服务端收尾
   };
 
   /* ---------------------------------------------------------------- 工具 */
@@ -218,8 +219,23 @@
 
   function updateRunBtn() {
     const ready = state.files.some((f) => f.path && f.status !== "running");
-    $("runBtn").disabled = state.running || !ready;
-    $("runBtn").textContent = state.running ? "识别中…" : "开始识别";
+    $("runBtn").classList.toggle("stop", !!state.running);
+    $("runBtn").classList.toggle("btn-stop", !!state.running);
+    $("runBtn").disabled = !state.running && !ready;
+    $("runBtn").textContent = state.running ? (state.stopping ? "正在停止…" : "停止识别") : "开始识别";
+  }
+
+  async function stopJob() {
+    if (state.stopping) return;
+    state.stopping = true;
+    updateRunBtn();
+    try {
+      const res = await fetch("/api/stop", { method: "POST" });
+      const data = await res.json();
+      if (!data.ok) toast(data.detail || "停止失败");
+    } catch (err) {
+      toast("停止失败：" + err);
+    }
   }
 
   async function startJob() {
@@ -230,6 +246,7 @@
       return;
     }
     state.mode = document.querySelector('input[name="mode"]:checked').value;
+    state.stopping = false;
     state.rows = [];
     state.signature = "";
     state.renderedTables = false;
@@ -297,6 +314,7 @@
       if (file.status !== "pending" && file.status !== "running") done += 1;
     }
     state.running = !!job.running;
+    if (!job.running) state.stopping = false;
     if (job.columns && job.columns.length) COLUMNS = job.columns;
     renderFiles();
     if (job.mode === "voucher" && job.running) {
@@ -928,6 +946,7 @@
       const payload = state.mode === "voucher"
         ? { mode: "voucher", rows: state.rows, title: "单据汇总_" + today() }
         : { mode: "tables", title: "识别表格_" + today() };
+      payload.with_crops = !!($("withCrops") && $("withCrops").checked);
       const res = await fetch("/api/export", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -982,7 +1001,7 @@
 
   /* ---------------------------------------------------------------- 绑定 */
 
-  $("runBtn").addEventListener("click", startJob);
+  $("runBtn").addEventListener("click", () => (state.running ? stopJob() : startJob()));
   $("exportBtn").addEventListener("click", exportExcel);
   $("exportCsvBtn").addEventListener("click", exportCsv);
   $("clearBtn").addEventListener("click", async () => {

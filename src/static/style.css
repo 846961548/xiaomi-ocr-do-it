@@ -328,3 +328,9 @@ td.idx-col { background: #f8fafc; color: var(--ink-2); }
 
 /* display:flex/grid 会盖掉 hidden，统一兜底 */
 [hidden] { display: none !important; }
+
+.btn.btn-stop, .btn.stop { background: #b42318 !important; border-color: #b42318 !important; color: #fff !important; }
+.btn.btn-stop:hover, .btn.stop:hover { background: #96190f !important; border-color: #96190f !important; }
+.check-inline { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px;
+  color: var(--ink-2); cursor: pointer; user-select: none; padding: 0 4px; }
+.check-inline input { margin: 0; cursor: pointer; }
