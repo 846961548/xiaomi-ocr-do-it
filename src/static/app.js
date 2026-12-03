@@ -549,8 +549,8 @@
 
   $("showBoxes").addEventListener("change", () => {
     if (!state.files[state.selected]) return;
-    // 局部放大模式下看不到区域框——勾选「区域」就自动切回整图，让点击一定有反馈
-    if ($("showBoxes").checked && state.cropArea && !state.forceFull) state.forceFull = true;
+    // 局部放大模式下没有区域框可开关——点它就切回整图，让点击一定有反馈
+    if (state.cropArea && !state.forceFull) state.forceFull = true;
     showPreview(state.selected, state.selectedRow >= 0);
   });
 
