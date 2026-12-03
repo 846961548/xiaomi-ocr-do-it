@@ -766,7 +766,9 @@ def run_job(paths: list[Path], mode: str):
                         entry["seconds"] = round(time.time() - started, 1)
                     if not any(row.get(k) for k, _ in FIELD_DEFS if k != "file"):
                         entry["status"] = "empty"
-                        entry["error"] = "没有找到待遇支付凭证结构，已跳过"
+                        # 认不出凭证结构的大多是普通报表：给出可执行的下一步，而不是只说"已跳过"
+                        entry["error"] = ("不是凭证版式（没找到姓名/金额等字段）："
+                                          "如果这是普通表格/清单，请把模式切到「通用表格」再开始识别")
                     else:
                         entry["row"] = row
                         entry["status"] = "done"
@@ -952,7 +954,7 @@ def _workbook_voucher(rows: list[dict], spec: list[dict] | None = None) -> bytes
 
 def _workbook_tables(files: list[dict]) -> bytes:
     from openpyxl import Workbook
-    from openpyxl.styles import Alignment, Border, Font, Side
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
 
     wb = Workbook()
@@ -960,6 +962,9 @@ def _workbook_tables(files: list[dict]) -> bytes:
     thin = Side(style="thin", color="D9D9D9")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
     used = set()
+    merged_rows: list[list[str]] = []      # 跨文件拼接（去重复表头）
+    merged_header: list[str] = []
+    seen_header: set[tuple[str, ...]] = set()
     for item in files:
         grids = extract_tables(item.get("markdown", "")) if item.get("markdown") else []
         if not grids:
@@ -985,9 +990,40 @@ def _workbook_tables(files: list[dict]) -> bytes:
                     cell.alignment = Alignment(wrap_text=True, vertical="top")
                 row_cursor += 1
             row_cursor += 1
+            # ---- 合并用：把这张表接到总表后面
+            for pos, grid_row in enumerate(grid):
+                key = tuple((c or "").strip() for c in grid_row)
+                if not any(key):
+                    continue
+                if pos == 0 or key in seen_header:
+                    # 表头行只保留一次
+                    if not merged_header:
+                        merged_header = [c for c in grid_row]
+                        seen_header.add(key)
+                    continue
+                merged_rows.append([item["name"]] + [c for c in grid_row])
         column_count = max((len(r) for g in grids for r in g), default=1)
         for col in range(1, column_count + 1):
             ws.column_dimensions[get_column_letter(col)].width = 20
+    if merged_rows:
+        ws = wb.create_sheet("合并", 0)
+        head = ["来源文件"] + merged_header
+        head_fill = PatternFill("solid", fgColor="EAF1F8")
+        for col, value in enumerate(head, start=1):
+            cell = ws.cell(row=1, column=col, value=value)
+            cell.font = Font(bold=True, size=10)
+            cell.fill = head_fill
+            cell.border = border
+            cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        for r, values in enumerate(merged_rows, start=2):
+            for col, value in enumerate(values, start=1):
+                cell = ws.cell(row=r, column=col, value=value)
+                cell.font = Font(size=10)
+                cell.border = border
+                cell.alignment = Alignment(wrap_text=True, vertical="top")
+        for col in range(1, len(head) + 1):
+            ws.column_dimensions[get_column_letter(col)].width = 16 if col == 1 else 20
+        ws.freeze_panes = "A2"
     if not wb.sheetnames:
         wb.create_sheet("空")
     buffer = io.BytesIO()

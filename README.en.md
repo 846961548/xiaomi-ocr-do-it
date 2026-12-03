@@ -35,7 +35,7 @@ Turning photos of invoices, expense forms and other business documents into a sp
 - runs **two amount checks** — line items vs. total, and payment components vs. grand total — and highlights rows that do not add up;
 - exports Excel (detail / per-person summary / notes), optionally in **your own column order**;
 - click any row in the table and the matching document is magnified on the right, with the **exact cell** for that field outlined, so you can verify field by field;
-- generic table mode: any report screenshot or PDF is turned into a previewable table.
+- generic table mode: any report screenshot or PDF becomes one worksheet per file, plus a merged sheet that concatenates multi-page lists (duplicate headers removed, source file recorded).
 
 ## Quick start
 
