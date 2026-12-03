@@ -4,16 +4,18 @@
 
   const $ = (id) => document.getElementById(id);
 
-  const FIELDS = [
-    ["name", "姓名"], ["age", "年龄"], ["person", "人员类别"], ["kind", "医疗类别"],
-    ["hospital", "医疗机构"], ["days", "住院天数"], ["admit", "入院日期"],
-    ["discharge", "出院日期"], ["settle", "结算日期"], ["total", "医疗费用总额"],
-    ["pooled", "统筹支付"], ["big", "大额支付"], ["civil", "公务员补助"],
-    ["account", "账户支付"], ["fund", "基金支付合计"], ["self", "个人自付"],
-    ["unit", "单位名称"], ["idno", "身份证号"], ["no", "凭证编号"], ["file", "图片"],
-  ];
-  const AMOUNT = new Set(["total", "pooled", "big", "civil", "account", "fund", "self"]);
-  const CENTER = new Set(["name", "age", "person", "kind", "days", "admit", "discharge", "settle"]);
+  // 列不是写死的：服务端按单据自己的标签给出 state.columns = [{name, tag}]
+  let COLUMNS = [{ name: "图片", tag: "text" }];
+  const SPECIAL = { "图片": "file" };
+  const AMOUNT_HINT = /金额|合计|总额|费用|补助|支付|单价|税额|余额/;
+
+  function columnTag(name) {
+    const hit = COLUMNS.find((c) => c.name === name);
+    if (hit) return hit.tag;
+    return AMOUNT_HINT.test(name || "") ? "amount" : "text";
+  }
+  const isAmount = (key) => key && columnTag(key) === "amount";
+  const isCenter = (key) => ["name", "date", "no"].includes(columnTag(key)) || key === "__index";
 
   const state = {
     files: [],        // {name,size,path,status,error,row,seconds,regions}
@@ -295,6 +297,7 @@
       if (file.status !== "pending" && file.status !== "running") done += 1;
     }
     state.running = !!job.running;
+    if (job.columns && job.columns.length) COLUMNS = job.columns;
     renderFiles();
     if (job.mode === "voucher" && job.running) {
       state.rows = state.files.filter((f) => f.row).map((f) => f.row);
@@ -307,6 +310,7 @@
   function finishJob(job) {
     if (!job || !job.files) return;
     if (job.mode === "voucher") {
+      if (job.columns && job.columns.length) COLUMNS = job.columns;
       // 刷新页面后把服务端记着的表头/映射还原（别把用户设的表头丢掉）
       if (job.header && job.header.length && !state.header.length) {
         state.header = job.header;
@@ -324,7 +328,7 @@
         $("hint").hidden = true;
       }
       updateCheckSummary();
-      if (bad) toast(`有 ${bad} 行金额勾稽不平，已在表中标黄，请核对原始凭证。`);
+      if (bad) toast(`有 ${bad} 行金额勾稽不平，已在表中标黄，请核对原始单据。`);
       // 默认停在第 1 行，右边直接显示这张票的凭证表格，省得用户找不到预览
       if (state.rows.length && (state.selectedRow < 0 || state.selectedRow >= state.rows.length)) {
         selectRow(0);
@@ -368,6 +372,9 @@
       renderCrop(index, area, cell, state.zoom);
       $("previewCrop").hidden = false;
       $("previewCanvas").hidden = true;
+      $("previewTip").textContent = cell
+        ? `${state.zoom > 1 ? `${state.zoom}x · ` : ""}已框出字段所在格子（点图片继续放大，点「整图」看区域框）`
+        : "局部放大，点图片可继续放大，点「整图」查看区域框";
     } else {
       $("previewCrop").hidden = true;
       $("previewCanvas").hidden = false;
@@ -469,9 +476,8 @@
     const row = state.rows[state.selectedRow];
     if (!row) { badge.hidden = true; badge.textContent = ""; return; }
     const col = activeCols().find((c) => c.key && c.key === state.selectedKey);
-    const value = col
-      ? (AMOUNT.has(col.key) ? fmtMoney(row[col.key]) : (row[col.key] ?? ""))
-      : "";
+    const raw = col ? (col.key === "file" ? row.file : row[col.key]) : "";
+    const value = col ? (isAmount(col.key) ? fmtMoney(raw) : (raw ?? "")) : "";
     const file = state.files[state.selected];
     const cell = cellRectFor(file, col ? col.key : "");
     badge.hidden = false;
@@ -479,7 +485,7 @@
       badge.innerHTML = `第 ${state.selectedRow + 1} 行 · <b>${esc(col.label)}</b>：<span class="v">${esc(value || "（空）")}</span>`
         + (cell ? " <span class=\"hintmini\">已框出</span>" : "");
     } else {
-      badge.innerHTML = `第 ${state.selectedRow + 1} 行 · <b>${esc(row.name || "")}</b> 的凭证，点任意单元格定位字段`;
+      badge.innerHTML = `第 ${state.selectedRow + 1} 行 · <b>${esc(row["姓名"] || row.file || "")}</b> 的单据，点任意单元格定位字段`;
     }
   }
 
@@ -500,7 +506,7 @@
     holder.innerHTML = "";
     const show = $("showBoxes").checked;
     const nameOf = (b) => (b === "table" ? "表格" : b === "text" ? "文字" : "区域");
-    for (const r of regions) {
+    for (const r of show ? regions : []) {
       const [x1, y1, x2, y2] = r.bbox || [];
       if ([x1, y1, x2, y2].some((v) => !isFinite(v))) continue;
       const box = document.createElement("div");
@@ -530,6 +536,8 @@
     }
     if (!regions.length) {
       $("previewTip").textContent = "没拿到区域坐标";
+    } else if (!show) {
+      $("previewTip").textContent = `${regions.length} 个区域（已隐藏，勾选「区域」可显示）`;
     } else if (focus && state.cropCell) {
       $("previewTip").textContent = `${state.zoom > 1 ? `${state.zoom}x · ` : ""}已框出字段所在格子`;
     } else if (focus) {
@@ -540,7 +548,10 @@
   }
 
   $("showBoxes").addEventListener("change", () => {
-    if (state.files[state.selected]) showPreview(state.selected, state.selectedRow >= 0);
+    if (!state.files[state.selected]) return;
+    // 局部放大模式下看不到区域框——勾选「区域」就自动切回整图，让点击一定有反馈
+    if ($("showBoxes").checked && state.cropArea && !state.forceFull) state.forceFull = true;
+    showPreview(state.selected, state.selectedRow >= 0);
   });
 
   $("viewToggle").addEventListener("click", () => {
@@ -582,7 +593,7 @@
     if (state.header.length && state.mapping.length === state.header.length) {
       return state.mapping.map((m) => ({ key: m.key || "", label: m.header, mapped: !!m.key }));
     }
-    return FIELDS.map(([key, label]) => ({ key, label, mapped: true }));
+    return COLUMNS.map((c) => ({ key: SPECIAL[c.name] || c.name, label: c.name, mapped: true }));
   }
 
   function applyHeader(payload) {
@@ -604,7 +615,7 @@
       chip.className = "hchip" + (m.key ? "" : " miss");
       const label = m.key === "__index"
         ? "行号（自动编号）"
-        : m.key ? (FIELDS.find(([k]) => k === m.key) || [])[1] : "未匹配";
+        : m.key === "file" ? "图片" : (m.key || "未匹配");
       chip.innerHTML = `<b>${esc(m.header)}</b> → ${esc(label || "未匹配")}`;
       chip.title = m.key ? "已对应到识别字段" : "这列没有对应字段，导出后手工填写";
       wrap.appendChild(chip);
@@ -669,7 +680,8 @@
       return;
     }
     const cols = activeCols();
-    const signature = state.rows.map((r) => r.file + "|" + r.total).join(";") + "#" + cols.map((c) => c.label).join("|");
+    const signature = state.rows.map((r) => r.file + "|" + (r._order || []).join(",")).join(";")
+      + "#" + cols.map((c) => c.label).join("|");
     if (signature === state.signature) {
       updateCheckSummary();
       return;
@@ -706,7 +718,7 @@
           tr.appendChild(td);
           continue;
         }
-        if (key && AMOUNT.has(key)) td.className = "num";
+        if (isAmount(key)) td.className = "num";
         if (!key) {
           td.className = "num empty-col";
           td.textContent = "";
@@ -715,10 +727,10 @@
           td.textContent = row.file || "";
           td.title = row.file || "";
         } else {
-          td.textContent = AMOUNT.has(key) ? fmtMoney(row[key]) : (row[key] ?? "");
+          td.textContent = isAmount(key) ? fmtMoney(row[key]) : (row[key] ?? "");
           td.dataset.key = key;
-          if (CENTER.has(key)) td.style.textAlign = "center";
-          if (key === "hospital" || key === "unit") {
+          if (isCenter(key)) td.style.textAlign = "center";
+          if (!isAmount(key) && (row[key] || "").length > 16) {
             td.style.maxWidth = "260px";
             td.style.whiteSpace = "normal";
           }
@@ -729,19 +741,19 @@
           td.addEventListener("focus", () => selectRow(rowIndex, key));
           td.addEventListener("input", () => {
             row[key] = td.textContent.trim();
-            if (key === "total" || key === "fund") {
-              const total = num(row.total), fund = num(row.fund);
+            if (key === "费用总额" || key === "基金支付合计") {
+              const total = num(row["费用总额"]), fund = num(row["基金支付合计"]);
               if (total !== null && fund !== null) {
-                row.self = (total - fund).toFixed(2);
-                const selfCell = tr.querySelector('[data-key="self"]');
-                if (selfCell) selfCell.textContent = fmtMoney(row.self);
+                row["个人自付"] = (total - fund).toFixed(2);
+                const cell2 = tr.querySelector('[data-key="个人自付"]');
+                if (cell2) cell2.textContent = fmtMoney(row["个人自付"]);
               }
             }
             recomputeCheck(row, tr);
             updateCheckSummary();
           });
           td.addEventListener("blur", () => {
-            if (AMOUNT.has(key)) {
+            if (isAmount(key)) {
               const v = num(row[key]);
               if (v !== null) {
                 row[key] = v.toFixed(2);
@@ -775,35 +787,37 @@
   }
 
   function recomputeCheck(row, tr) {
-    const parts = ["pooled", "civil", "big", "account"].map((k) => num(row[k]));
-    const fund = num(row.fund);
     const reasons = [];
-    let fundOk = true;
+    const warn = (key, ok, why) => {
+      const cell = tr.querySelector(`[data-key="${key}"]`);
+      if (!cell) return;
+      cell.classList.toggle("warn", !ok);
+      cell.title = ok ? "" : why;
+    };
+
+    // 1) 医保类：统筹 + 公务员 + 大额 + 账户 = 基金支付合计
+    const fundKeys = ["统筹支付", "公务员补助", "大额支付", "账户支付"];
+    const parts = fundKeys.map((k) => num(row[k]));
+    const fund = num(row["基金支付合计"]);
+    let ok = true;
     if (parts.every((p) => p !== null) && fund !== null) {
-      fundOk = Math.abs(parts.reduce((a, b) => a + b, 0) - fund) <= 0.02;
-      if (!fundOk) reasons.push("统筹+公务员+大额+账户 ≠ 基金支付合计");
+      const sum = parts.reduce((a, b) => a + b, 0);
+      ok = Math.abs(sum - fund) <= 0.02;
+      if (!ok) reasons.push("分项合计 ≠ 基金支付合计");
+      warn("基金支付合计", ok, `四项合计 ${sum.toFixed(2)} ≠ 基金支付合计 ${fund.toFixed(2)}`);
     }
-    // 第二道：医疗费用总额 = 进入统筹 + 乙类自理 + 自费金额（14 张真票全部成立）
-    const entry = num(row._entry);
-    const selfpay = num(row._selfpay);
-    const extra = num(row._c);
-    const total = num(row.total);
-    let totalOk = true;
-    if (entry !== null && selfpay !== null && extra !== null && total !== null) {
-      totalOk = Math.abs(entry + selfpay + extra - total) <= 0.02;
-      if (!totalOk) reasons.push("总额 ≠ 进入统筹+乙类自理+自费金额");
+
+    // 2) 发票类：价税合计 = 金额 + 税额
+    const amount = num(row["金额"]);
+    const tax = num(row["税额"]);
+    const gross = num(row["价税合计"]);
+    if (amount !== null && tax !== null && gross !== null) {
+      const ok2 = Math.abs(amount + tax - gross) <= 0.02;
+      if (!ok2) reasons.push("价税合计 ≠ 金额 + 税额");
+      warn("价税合计", ok2, `金额 ${amount.toFixed(2)} + 税额 ${tax.toFixed(2)} ≠ 价税合计 ${gross.toFixed(2)}`);
     }
-    row._check = fundOk && totalOk ? "ok" : "mismatch";
-    const fundCell = tr.querySelector('[data-key="fund"]');
-    if (fundCell) {
-      fundCell.classList.toggle("warn", !fundOk);
-      fundCell.title = fundOk ? "" : "统筹+公务员+大额+账户 ≠ 基金支付合计";
-    }
-    const totalCell = tr.querySelector('[data-key="total"]');
-    if (totalCell) {
-      totalCell.classList.toggle("warn", !totalOk);
-      totalCell.title = totalOk ? "" : "总额 ≠ 进入统筹+乙类自理+自费金额";
-    }
+
+    row._check = reasons.length ? "mismatch" : "ok";
     row._note = reasons.join("；");
   }
 
@@ -814,7 +828,7 @@
       const td = document.createElement("td");
       if (index === 0) {
         td.textContent = `合计（${rows.length} 笔）`;
-      } else if (col.key && AMOUNT.has(col.key)) {
+      } else if (isAmount(col.key)) {
         td.className = "num";
         const sum = rows.reduce((acc, r) => acc + (num(r[col.key]) || 0), 0);
         td.textContent = fmtMoney(sum);
@@ -829,13 +843,18 @@
     const rows = state.rows;
     const el = $("checkSummary");
     if (!rows.length) { el.textContent = ""; return; }
-    const total = rows.reduce((a, r) => a + (num(r.total) || 0), 0);
-    const fund = rows.reduce((a, r) => a + (num(r.fund) || 0), 0);
+    // 按“金额类列”自动汇总，只显示金额不为 0 的前三列
+    const sums = activeCols()
+      .filter((c) => isAmount(c.key))
+      .map((c) => [c.label, rows.reduce((a, r) => a + (num(r[c.key]) || 0), 0)])
+      .filter(([, v]) => Math.abs(v) > 0.001)
+      .slice(0, 3)
+      .map(([label, v]) => `${label} ${fmtMoney(v)} 元`);
     const bad = rows.filter((r) => r._check === "mismatch").length;
     const check = bad
       ? `<span class="bad">${bad} 行金额对不上（已标黄，请核对）</span>`
       : `<span class="ok">勾稽全部通过</span>`;
-    el.innerHTML = `${rows.length} 行 · 费用合计 ${fmtMoney(total)} 元 · 基金支付 ${fmtMoney(fund)} 元 · ${check}`;
+    el.innerHTML = `${rows.length} 行${sums.length ? " · " + sums.join(" · ") : ""} · ${check}`;
   }
 
   /* ---------------------------------------------------------------- 通用模式预览 */
@@ -907,7 +926,7 @@
     btn.textContent = "生成中…";
     try {
       const payload = state.mode === "voucher"
-        ? { mode: "voucher", rows: state.rows, title: "票据汇总_" + today() }
+        ? { mode: "voucher", rows: state.rows, title: "单据汇总_" + today() }
         : { mode: "tables", title: "识别表格_" + today() };
       const res = await fetch("/api/export", {
         method: "POST",
@@ -949,14 +968,14 @@
         if (!c.key) return "";
         if (c.key === "__index") return quote(rowIndex + 1);
         const v = row[c.key];
-        return quote(AMOUNT.has(c.key) ? (num(v) ?? "") : v);
+        return quote(isAmount(c.key) ? (num(v) ?? "") : v);
       }).join(","));
     }
     const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `票据汇总_${today()}.csv`;
+    a.download = `单据汇总_${today()}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
   }
@@ -986,9 +1005,9 @@
     await fetch("/api/clear", { method: "POST" });
   });
   $("addRowBtn").addEventListener("click", () => {
-    const blank = Object.fromEntries(FIELDS.map(([k]) => [k, ""]));
-    blank.file = "手工新增";
-    blank.pooled = "0.00"; blank.civil = "0.00"; blank.account = "0.00";
+    const names = COLUMNS.filter((c) => c.name !== "图片").map((c) => c.name);
+    const blank = { file: "手工新增", _order: names.slice(), _tags: {}, _pos: {} };
+    for (const name of names) blank[name] = "";
     state.rows.push(blank);
     state.signature = "";
     renderTable();

@@ -433,57 +433,114 @@ def extract_tables(markdown: str) -> list[list[list[str]]]:
     return [grid for grid in parser.tables if grid]
 
 
-# ---------------------------------------------------------------- 票据字段
+# ---------------------------------------------------------------- 单据字段（通用）
 
-FIELD_DEFS = [
-    ("name", "姓名"),
-    ("age", "年龄"),
-    ("person", "人员类别"),
-    ("kind", "医疗类别"),
-    ("hospital", "医疗机构"),
-    ("days", "住院天数"),
-    ("admit", "入院日期"),
-    ("discharge", "出院日期"),
-    ("settle", "结算日期"),
-    ("total", "医疗费用总额"),
-    ("pooled", "统筹支付"),
-    ("big", "大额支付"),
-    ("civil", "公务员补助"),
-    ("account", "账户支付"),
-    ("fund", "基金支付合计"),
-    ("self", "个人自付"),
-    ("unit", "单位名称"),
-    ("idno", "身份证号"),
-    ("no", "凭证编号"),
-    ("file", "图片"),
-]
-FIELD_LABELS = [label for _, label in FIELD_DEFS]
-AMOUNT_KEYS = {"total", "pooled", "big", "civil", "account", "fund", "self"}
-DATE_KEYS = {"admit", "discharge", "settle"}
+# 语义标签决定格式化与勾稽；认不出来的就按文本处理
+TAG_NAME = "name"
+TAG_AMOUNT = "amount"
+TAG_DATE = "date"
+TAG_NO = "no"
+TAG_TEXT = "text"
 
-# 用户自己的表头常见写法，用来把「他家的列名」对到我们的字段上
-HEADER_SYNONYMS = {
-    "name": ["姓名", "名字", "患者姓名", "人员姓名", "职工姓名", "病人"],
-    "age": ["年龄", "岁数"],
-    "person": ["人员类别", "人员类型", "参保类别", "身份类别"],
-    "kind": ["医疗类别", "就医类别", "业务类别", "类别"],
-    "hospital": ["医疗机构", "医院", "就诊医院", "机构名称", "就医医院"],
-    "days": ["住院天数", "天数", "住院日"],
-    "admit": ["入院日期", "入院时间", "开始日期", "就医开始时间", "入院"],
-    "discharge": ["出院日期", "出院时间", "结束日期", "就医结束时间", "出院"],
-    "settle": ["结算日期", "结算时间", "报销日期", "结算日"],
-    "total": ["医疗费用总额", "费用总额", "总金额", "医疗费总额", "本次费用", "金额"],
-    "pooled": ["统筹支付", "统筹基金支付", "统筹", "统筹金额"],
-    "big": ["大额支付", "大额补助", "大额", "大额金额"],
-    "civil": ["公务员补助", "公务员医疗补助", "公务员"],
-    "account": ["账户支付", "个人账户支付", "个人账户", "账户"],
-    "fund": ["基金支付合计", "基金支付", "医保支付合计", "报销金额", "报销合计"],
-    "self": ["个人自付", "个人负担", "自付", "自费合计", "个人承担"],
-    "unit": ["单位名称", "工作单位", "单位", "参保单位"],
-    "idno": ["身份证号", "身份证号码", "证件号码", "身份证"],
-    "no": ["凭证编号", "单据编号", "编号", "票据号", "单号"],
-    "file": ["图片", "文件名", "文件", "附件"],
+# 同义标签合并成同一个列名（不同单据叫法不一样，合并后同一张表才对得齐）
+CANON = {
+    "患者姓名": "姓名", "病人姓名": "姓名", "被保险人": "姓名", "参保人": "姓名",
+    "员工姓名": "姓名", "客户名称": "姓名", "收款人": "姓名", "付款人": "姓名",
+    "购买方名称": "单位名称", "销售方名称": "单位名称",
+    "医疗费总额": "费用总额", "医疗费用总额": "费用总额", "总金额": "金额",
+    "合计金额": "金额", "价税合计": "价税合计",
+    "单据编号": "编号", "凭证编号": "编号", "票号": "编号", "单号": "编号",
+    "流水号": "编号", "发票号码": "编号", "发票代码": "编号",
+    "身份证号": "证件号码", "身份证号码": "证件号码", "身份证": "证件号码",
+    "结算日期": "日期", "开票日期": "日期", "填开日期": "日期", "出票日期": "日期",
+    "就诊日期": "日期", "日期": "日期",
+    "就诊医院": "医院", "医疗机构": "医院", "医院名称": "医院",
+    "基本基金支付合计": "基金支付合计", "基金支付合计": "基金支付合计",
+    "税额合计": "税额", "金额合计": "金额",
 }
+
+# 已知标签 -> 语义标签
+LABEL_TAGS = {
+    "姓名": TAG_NAME,
+    "证件号码": TAG_NO,
+    "编号": TAG_NO,
+    "日期": TAG_DATE,
+    "金额": TAG_AMOUNT,
+    "价税合计": TAG_AMOUNT,
+    "费用总额": TAG_AMOUNT,
+    "赔付金额": TAG_AMOUNT,
+    "税额": TAG_AMOUNT,
+    "单价": TAG_AMOUNT,
+    "余额": TAG_AMOUNT,
+    "应收金额": TAG_AMOUNT,
+    "实收金额": TAG_AMOUNT,
+    "个人自付": TAG_AMOUNT,
+    "个人账户支付": TAG_AMOUNT,
+    "统筹支付": TAG_AMOUNT,
+    "大额支付": TAG_AMOUNT,
+    "公务员补助": TAG_AMOUNT,
+    "账户支付": TAG_AMOUNT,
+    "基金支付合计": TAG_AMOUNT,
+    "自费金额": TAG_AMOUNT,
+    "乙类自理": TAG_AMOUNT,
+    "进入统筹": TAG_AMOUNT,
+    "合计": TAG_AMOUNT,
+    "年龄": TAG_TEXT,
+    "性别": TAG_TEXT,
+    "数量": TAG_TEXT,
+    "单位": TAG_TEXT,
+    "规格型号": TAG_TEXT,
+    "项目名称": TAG_TEXT,
+    "开户行": TAG_TEXT,
+    "备注": TAG_TEXT,
+    "税率": TAG_TEXT,
+    "个人编号": TAG_NO,
+    "纳税人识别号": TAG_NO,
+    "统一社会信用代码": TAG_NO,
+    "账号": TAG_NO,
+    "电话": TAG_NO,
+}
+
+# 后缀规则：标签认不出来时按结尾词猜语义（长的放前面）
+SUFFIX_RULES = [
+    ("日期", TAG_DATE), ("时间", TAG_DATE),
+    ("金额", TAG_AMOUNT), ("合计", TAG_AMOUNT), ("总额", TAG_AMOUNT),
+    ("补助", TAG_AMOUNT), ("支付", TAG_AMOUNT), ("税额", TAG_AMOUNT),
+    ("单价", TAG_AMOUNT), ("余额", TAG_AMOUNT), ("费用", TAG_AMOUNT),
+    ("号码", TAG_NO), ("编号", TAG_NO), ("代码", TAG_NO), ("号", TAG_NO),
+    ("名称", TAG_TEXT), ("单位", TAG_TEXT), ("机构", TAG_TEXT),
+    ("医院", TAG_TEXT), ("科室", TAG_TEXT), ("地点", TAG_TEXT),
+    ("类别", TAG_TEXT), ("类型", TAG_TEXT), ("备注", TAG_TEXT),
+    ("天数", TAG_TEXT), ("数量", TAG_TEXT), ("账号", TAG_NO),
+    ("户名", TAG_TEXT), ("行名", TAG_TEXT), ("电话", TAG_NO),
+]
+
+# 值才是这些词时说明标签后面是空的，别硬填
+_EMPTY_VALUES = {"", "-", "--", "—", "/", "无"}
+
+
+NUM_RE = re.compile(r"-?\d[\d,]*\.?\d*")
+
+
+def _num(text: str):
+    m = NUM_RE.search(text or "")
+    if not m:
+        return None
+    try:
+        return float(m.group(0).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _date(text: str):
+    m = re.search(r"(\d{4})\s*[年\-/.]\s*(\d{1,2})\s*[月\-/.]\s*(\d{1,2})", text or "")
+    if not m:
+        return ""
+    return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+
+
+def _clean(value: str) -> str:
+    return re.sub(r"\s+", "", value or "").strip("：: ")
 
 
 def _norm_header(text: str) -> str:
@@ -515,29 +572,34 @@ def _read_header_file(name: str, body: bytes) -> list[str]:
     return [x.strip() for x in re.split(r"[\t,;，、|]", lines[0]) if x.strip()]
 
 
-def auto_map(headers: list[str]) -> list[dict]:
-    """把用户表头逐列对到内部字段；对不上就留空，由用户手工填。"""
+def auto_map(headers: list[str], columns: list[str] | None = None) -> list[dict]:
+    """把用户的表头逐列对到识别出来的列；对不上就留空，由用户手工填。"""
+    pool = [c for c in (columns or []) if c and c != "图片"]
     used: set[str] = set()
     mapping: list[dict] = []
     for raw in headers:
         name = _norm_header(raw)
-        if name in ("序号", "序", "行号", "no.", "no"):
+        if name in ("序号", "序", "行号", "no", "no."):
             mapping.append({"header": raw, "key": "__index", "score": 1.0})
             continue
+        if name in ("图片", "文件名", "文件", "附件"):
+            mapping.append({"header": raw, "key": "图片", "score": 1.0})
+            continue
         best, score = None, 0.0
-        for key, label in FIELD_DEFS:
-            if key in used:
+        for cand in pool:
+            if cand in used:
                 continue
-            candidates = [_norm_header(label)] + [_norm_header(x) for x in HEADER_SYNONYMS.get(key, [])]
-            s = 0.0
-            if name and name == candidates[0]:
-                s = 1.0
-            elif name and name in candidates:
-                s = 0.95
-            elif name and len(name) >= 2 and any(len(c) >= 2 and (c in name or name in c) for c in candidates):
-                s = 0.75
+            c = _norm_header(cand)
+            s = 1.0 if name == c else (0.9 if name and (c in name or name in c) else 0.0)
             if s > score:
-                best, score = key, s
+                best, score = cand, s
+        if not best:
+            # 还没识别出这一列时，按已知标签给个建议（用户可以先设表头再识别）
+            for label in list(LABEL_TAGS) + list(CANON):
+                c = _norm_header(label)
+                s = 1.0 if name == c else (0.9 if name and (c in name or name in c) else 0.0)
+                if s > score:
+                    best, score = CANON.get(label, label), s
         if best and score >= 0.7:
             used.add(best)
             mapping.append({"header": raw, "key": best, "score": round(score, 2)})
@@ -545,156 +607,198 @@ def auto_map(headers: list[str]) -> list[dict]:
             mapping.append({"header": raw, "key": None, "score": 0.0})
     return mapping
 
-# 报销单上的标签；OCR 把小字认错时用别名兜住
-LABEL_ALIASES = {
-    "姓名": "name", "年龄": "age", "个人编号": None, "医疗类别": "kind",
-    "人员类别": "person", "医疗机构": "hospital", "住院天数": "days",
-    "身份证号": "idno", "入院日期": "admit", "出院日期": "discharge",
-    "病种名称": None, "结算次数": None, "单位名称": "unit",
-    "医疗费用总额": "total", "甲类费用": "_a", "乙类费用": "_b",
-    "乙类自理": "_selfpay", "自费金额": "_c", "起付线": None,
-    "进入统筹": "_entry", "统筹支付": "pooled", "晚费支付": "pooled", "院费支付": "pooled",
-    "进入大额": None, "账户支付": "account", "保底统筹": None, "保健统筹": None,
-    "财政补助": None, "公务员补助": "civil", "大额支付": "big",
-    "基本基金支付合计": "fund", "基金支付合计": "fund",
-}
 
-NUM_RE = re.compile(r"-?\d[\d,]*\.?\d*")
+def _clean_label(text: str) -> str:
+    """标签归一：去空格、去括号注释（大写/小写/元）、去尾部冒号。"""
+    t = re.sub(r"\s+", "", str(text or ""))
+    t = re.sub(r"[（(]\s*(大写|小写|元|人民币|含税|不含税)\s*[)）]", "", t)
+    return t.strip(":：.、 ")
 
 
-def _num(text: str):
-    m = NUM_RE.search(text or "")
-    if not m:
-        return None
-    try:
-        return float(m.group(0).replace(",", ""))
-    except ValueError:
-        return None
+def _label_of(text: str):
+    """判断某个格子是不是标签；是就返回 (列名, 语义标签)，否则 (None, None)。"""
+    t = _clean_label(text)
+    if not t or len(t) > 14:
+        return None, None
+    if t in CANON:
+        name = CANON[t]
+        return name, LABEL_TAGS.get(name, TAG_TEXT)
+    if t in LABEL_TAGS:
+        return t, LABEL_TAGS[t]
+    if re.search(r"\d", t):
+        return None, None
+    for suffix, tag in SUFFIX_RULES:
+        if t.endswith(suffix) and len(t) >= len(suffix) + 1:
+            return t, tag
+    return None, None
 
 
-def _date(text: str):
-    m = re.search(r"(\d{4})\s*[年\-/.]\s*(\d{1,2})\s*[月\-/.]\s*(\d{1,2})", text or "")
-    if not m:
-        return ""
-    return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+def _format_value(value: str, tag: str) -> str:
+    text = (value or "").strip()
+    if tag == TAG_AMOUNT:
+        number = _num(text)
+        return "" if number is None else f"{number:.2f}"
+    if tag == TAG_DATE:
+        return _date(text) or text
+    return re.sub(r"\s+", "", text)
 
 
-def _clean(value: str) -> str:
-    return re.sub(r"\s+", "", value or "").strip("：: ")
-
-
-def _pick_voucher_table(grids):
-    """在多张表里选出待遇支付凭证那张（左栏列表页会先出现一张无关表）。"""
+def _pick_document_table(grids):
+    """选“标签-值”最多的一张表（一页多表时，正文那张最像表单）。"""
     best, score = None, 0
     for grid in grids:
-        flat = [c for row in grid for c in row if c]
-        hits = sum(1 for c in flat if _clean(c) in LABEL_ALIASES)
+        hits = 0
+        for cells in grid:
+            for cell in cells:
+                if _label_of(cell)[0]:
+                    hits += 1
         if hits > score:
             best, score = grid, hits
-    return best if score >= 6 else None
+    return best if score >= 4 else None
 
 
-def parse_voucher(markdown: str, filename: str) -> dict:
-    """把凭证 OCR 文本拆成一行字段。缺失的字段留空，不猜。"""
-    row = {key: "" for key, _ in FIELD_DEFS}
-    row["file"] = filename
+# 抬头里常见但不在表格内的字段（编号、日期）
+_HEAD_PATTERNS = [
+    ("编号", r"(?:编\s*号|单\s*据\s*编\s*号|发\s*票\s*号\s*码|票\s*号)[：:\s]*([0-9]{6,})", TAG_NO),
+    ("日期", r"(?:结\s*算\s*日\s*期|开\s*票\s*日\s*期|出\s*票\s*日\s*期|填\s*开\s*日\s*期|日\s*期)[：:\s]*"
+             r"([0-9]{4}\s*年\s*[0-9]{1,2}\s*月\s*[0-9]{1,2}\s*日)", TAG_DATE),
+]
+
+
+def parse_document(markdown: str, filename: str) -> dict:
+    """把任意单据拆成一行：列名来自单据自己的标签。缺失的留空，不猜。"""
+    row: dict = {"file": filename}
+    order: list[str] = []
+    pos: dict[str, list[int]] = {}
+    tags: dict[str, str] = {}
+
+    def put(name: str, value: str, tag: str, at=None) -> bool:
+        if not name or name in row:
+            return False
+        text = _format_value(value, tag)
+        if text in _EMPTY_VALUES:
+            return False
+        row[name] = text
+        order.append(name)
+        tags[name] = tag
+        if at:
+            pos[name] = list(at)
+        return True
 
     grids = extract_tables(markdown)
-    grid = _pick_voucher_table(grids)
-
-    # 表格外的抬头：编号 / 结算日期
-    m = re.search(r"结算日期[：:\s]*([0-9]{4}\s*年\s*[0-9]{1,2}\s*月\s*[0-9]{1,2}\s*日)", markdown)
-    if m:
-        row["settle"] = _date(m.group(1))
-    head = markdown.split("<table", 1)[0]
-    digits = re.findall(r"\d{6,}", head)
-    if digits:
-        row["no"] = digits[-1]
+    grid = _pick_document_table(grids)
 
     if grid is None:
-        return row
-
-    def assign(key: str, value: str) -> None:
-        value = (value or "").strip()
-        if not value or row.get(key):
-            return
-        if key in AMOUNT_KEYS:
-            number = _num(value)
-            row[key] = "" if number is None else f"{number:.2f}"
-        elif key in DATE_KEYS:
-            row[key] = _date(value) or value
-        elif key in ("hospital", "unit", "kind"):
-            row[key] = value if key == "hospital" else re.sub(r"\s+", "", value)
-        else:
-            row[key] = re.sub(r"\s+", "", value)
-
-    # 记下每个字段落在表格的第几行第几列，前端据此在图上框出那个格子
-    pos: dict[str, list[int]] = {}
-    for ri, cells in enumerate(grid):
-        i = 0
-        while i < len(cells):
-            text = _clean(cells[i])
-            key = LABEL_ALIASES.get(text)
-            merged = ""
-            if key is None:  # “自费金额 8.08” 这种标签和值挤在一格
-                for label, alias in LABEL_ALIASES.items():
-                    if alias and text.startswith(label) and len(text) > len(label):
-                        rest = text[len(label):].strip(" ：: ")
-                        if rest:
-                            key, merged = alias, rest
-                            break
-            if key and not row.get(key):
-                value = merged
-                ci = i
-                if not value:
-                    j = i + 1
-                    # 只跳过空单元格；“公务员补助”后面常留一格空白再接数值。
-                    # 遇到下一个标签就说明这一格本来就是空的（如统筹支付=0），不能越界取值。
-                    while j < len(cells) and not _clean(cells[j]):
-                        j += 1
-                    if j < len(cells) and _clean(cells[j]) not in LABEL_ALIASES:
-                        value = cells[j]
-                        ci = j
-                        i = j
-                before = row.get(key)
-                assign(key, value)
-                if row.get(key) != before and (value or "").strip():
-                    pos.setdefault(key, [ri, ci])
-            i += 1
-
-    # 基金支付合计那格常写大写金额，真正的数字在同一行最后
-    if _num(row["fund"]) is None:
+        # 没有表格就当“标签：值”的文本行来读
+        flat = re.sub(r"<[^>]+>", "\n", markdown or "")
+        for line in flat.splitlines():
+            m = re.match(r"\s*([^\s:：]{2,14})[：:]\s*(.+?)\s*$", line)
+            if m:
+                name, tag = _label_of(m.group(1))
+                put(name, m.group(2), tag or TAG_TEXT)
+    else:
         for ri, cells in enumerate(grid):
-            joined = "".join(cells)
-            if "基金支付合计" in joined:
-                for ci in range(len(cells) - 1, -1, -1):
-                    if _num(cells[ci]) is not None:
-                        row["fund"] = f"{_num(cells[ci]):.2f}"
-                        pos.setdefault("fund", [ri, ci])
-                        break
-                break
+            i = 0
+            while i < len(cells):
+                name, tag = _label_of(cells[i])
+                merged = ""
+                if name is None:
+                    # “金额 8.08”挤在一格：前面是标签、后面紧跟数字
+                    for base in list(CANON) + list(LABEL_TAGS):
+                        if _clean_label(cells[i]).startswith(base) and len(_clean_label(cells[i])) > len(base):
+                            rest = _clean_label(cells[i])[len(base):]
+                            if _num(rest) is not None or _date(rest):
+                                name, tag = _label_of(base)
+                                merged = rest
+                                break
+                if name:
+                    value, ci = merged, i
+                    if not value:
+                        j = i + 1
+                        while j < len(cells) and not _clean(cells[j]):
+                            j += 1
+                        if j < len(cells) and not _label_of(cells[j])[0]:
+                            value, ci = cells[j], j
+                            i = j
+                    if value:
+                        if not put(name, value, tag, (ri, ci)) and tag == TAG_AMOUNT:
+                            # 金额格写的是“人民币壹拾…”这类大写：取本行最后一个数字
+                            for cj in range(len(cells) - 1, ci, -1):
+                                if _num(cells[cj]) is not None:
+                                    put(name, cells[cj], tag, (ri, cj))
+                                    break
+                i += 1
 
-    total, fund = _num(row["total"]), _num(row["fund"])
-    if total is not None and fund is not None:
-        row["self"] = f"{total - fund:.2f}"
+    # 抬头里的编号 / 日期（表格里没有时才补）
+    head = (markdown or "").split("<table", 1)[0] or (markdown or "")
+    for name, pattern, tag in _HEAD_PATTERNS:
+        if name in row:
+            continue
+        m = re.search(pattern, head)
+        if m:
+            put(name, m.group(1), tag)
+
+    # 费用总额 与 合计 都有时，顺手算出“个人自付”（很多报销单上不写这一列）
+    if "费用总额" in row and "基金支付合计" in row and "个人自付" not in row:
+        total, fund = _num(row["费用总额"]), _num(row["基金支付合计"])
+        if total is not None and fund is not None:
+            row["个人自付"] = f"{total - fund:.2f}"
+            row["_order"] = list(order) + ["个人自付"]
+            tags["个人自付"] = TAG_AMOUNT
+            pos["个人自付"] = pos.get("基金支付合计", [0, 0])
+
     row["_pos"] = pos
-    for key in ("pooled", "civil", "account"):
-        if row[key] == "":
-            row[key] = "0.00"
+    row["_order"] = order if "个人自付" not in row else row["_order"]
+    row["_tags"] = tags
+    _check_row(row)
+    return row
 
-    # 内部勾稽：统筹 + 公务员 + 大额 + 账户 == 基金支付合计
-    parts = [_num(row[k]) for k in ("pooled", "civil", "big", "account")]
-    if all(p is not None for p in parts) and fund is not None:
-        row["_check"] = "ok" if abs(sum(parts) - fund) <= 0.05 else "mismatch"
 
-    # 第二个勾稽：总额 = 进入统筹 + 乙类自理 + 自费金额（14 张凭证实测全部成立）
-    detail = [_num(row.get(k)) for k in ("_entry", "_selfpay", "_c")]
-    if total is not None and all(d is not None for d in detail):
-        calc = sum(detail)
+def _check_row(row: dict) -> None:
+    """只在这几个字段同时存在时才勾稽，别的单据不受影响。"""
+    row["_check"] = "ok"
+    num = lambda key: _num(row.get(key))  # noqa: E731
+
+    fund_keys = ("统筹支付", "公务员补助", "大额支付", "账户支付")
+    if all(k in row for k in fund_keys) and "基金支付合计" in row:
+        parts = [num(k) for k in fund_keys]
+        fund = num("基金支付合计")
+        if all(p is not None for p in parts) and fund is not None:
+            if abs(sum(parts) - fund) > 0.05:
+                row["_check"] = "mismatch"
+                row["_note"] = f"分项合计 {sum(parts):.2f} 与基金支付合计 {fund:.2f} 不一致"
+
+    detail_keys = ("进入统筹", "乙类自理", "自费金额")
+    total = num("费用总额")
+    if total is not None and all(k in row for k in detail_keys):
+        calc = sum(num(k) or 0 for k in detail_keys)
         if abs(calc - total) > 0.02:
             row["_check"] = "mismatch"
             row["_note"] = f"总额 {total:.2f} 与分项合计 {calc:.2f} 不一致"
-    return row
+
+    # 发票：价税合计 = 金额 + 税额
+    if "价税合计" in row and "金额" in row and "税额" in row:
+        total, amount, tax = num("价税合计"), num("金额"), num("税额")
+        if None not in (total, amount, tax) and abs(amount + tax - total) > 0.02:
+            row["_check"] = "mismatch"
+            row["_note"] = f"价税合计 {total:.2f} ≠ 金额 {amount:.2f} + 税额 {tax:.2f}"
+
+
+def columns_from_rows(rows: list[dict]) -> list[dict]:
+    """所有单据出现过的列，按首次出现排序；语义标签一起返回给前端。"""
+    order: list[str] = []
+    seen: set[str] = set()
+    tags: dict[str, str] = {}
+    for row in rows:
+        for name in row.get("_order") or []:
+            tags.setdefault(name, (row.get("_tags") or {}).get(name, TAG_TEXT))
+            if name not in seen:
+                seen.add(name)
+                order.append(name)
+    result = [{"name": "图片", "tag": TAG_TEXT}]
+    for name in order:
+        result.append({"name": name, "tag": tags.get(name, LABEL_TAGS.get(name, TAG_TEXT))})
+    return result
 
 
 # ---------------------------------------------------------------- 任务状态
@@ -716,9 +820,11 @@ def _snapshot() -> dict:
         job = STATE["job"]
         header = list(STATE["header"])
         mapping = list(STATE["mapping"])
+        rows = [f.get("row") for f in (job or {}).get("files") or [] if f.get("row")]
+        columns = columns_from_rows(rows)
         if job is None:
             return {"running": False, "mode": STATE["mode"], "files": [], "message": STATE["message"],
-                    "header": header, "mapping": mapping}
+                    "header": header, "mapping": mapping, "columns": columns}
         return {
             "running": STATE["running"],
             "mode": job["mode"],
@@ -727,6 +833,7 @@ def _snapshot() -> dict:
             "message": STATE["message"],
             "header": header,
             "mapping": mapping,
+            "columns": columns,
             "files": [
                 {k: f[k] for k in PUBLIC_FILE_KEYS if k in f} for f in job["files"]
             ],
@@ -757,17 +864,22 @@ def run_job(paths: list[Path], mode: str):
                 entry["markdown"] = markdown
                 entry["regions"] = regions
                 if mode == "voucher":
-                    row = parse_voucher(markdown, path.name)
-                    if not row.get("no") or not row.get("settle"):
+                    row = parse_document(markdown, path.name)
+                    if not row.get("编号") or not row.get("日期"):
                         if path.suffix.lower() not in PDF_EXT:
                             head = ocr_header(path)
-                            row["no"] = row.get("no") or head["no"]
-                            row["settle"] = row.get("settle") or head["settle"]
+                            if head.get("no") and not row.get("编号"):
+                                row["编号"] = head["no"]
+                                row.setdefault("_order", []).append("编号")
+                                row.setdefault("_pos", {})["编号"] = [0, 0]
+                            if head.get("settle") and not row.get("日期"):
+                                row["日期"] = head["settle"]
+                                row.setdefault("_order", []).append("日期")
                         entry["seconds"] = round(time.time() - started, 1)
-                    if not any(row.get(k) for k, _ in FIELD_DEFS if k != "file"):
+                    if not row.get("_order"):
                         entry["status"] = "empty"
-                        # 认不出凭证结构的大多是普通报表：给出可执行的下一步，而不是只说"已跳过"
-                        entry["error"] = ("不是凭证版式（没找到姓名/金额等字段）："
+                        # 认不出单据结构的，多半是普通报表：给出可执行的下一步
+                        entry["error"] = ("没找到「标签 + 值」结构的字段："
                                           "如果这是普通表格/清单，请把模式切到「通用表格」再开始识别")
                     else:
                         entry["row"] = row
@@ -795,15 +907,27 @@ def run_job(paths: list[Path], mode: str):
 # ---------------------------------------------------------------- Excel
 
 
+def _current_rows() -> list[dict]:
+    with JOB_LOCK:
+        job = STATE["job"]
+        if not job:
+            return []
+        return [f.get("row") for f in job.get("files") or [] if f.get("row")]
+
+
+def _tag_map(rows: list[dict]) -> dict[str, str]:
+    return {col["name"]: col["tag"] for col in columns_from_rows(rows)}
+
+
 def _export_spec() -> list[dict] | None:
-    """导出用哪套列：用户给了表头就照他的（顺序、文字都不动），否则用默认 20 列。"""
+    """导出用哪套列：用户给了表头就照他的（顺序、文字都不动），否则用单据里识别出的列。"""
     with JOB_LOCK:
         header = list(STATE["header"])
         mapping = list(STATE["mapping"])
     if not header:
         return None
     if len(mapping) != len(header):
-        mapping = auto_map(header)
+        mapping = auto_map(header, [c["name"] for c in columns_from_rows(_current_rows())])
     return mapping
 
 
@@ -812,13 +936,14 @@ def _workbook_voucher(rows: list[dict], spec: list[dict] | None = None) -> bytes
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
 
-    # spec 来自用户自定义表头；没设就按默认的 20 列走
-    cols = spec or [{"header": label, "key": key} for key, label in FIELD_DEFS]
+    # spec 来自用户自定义表头；没设就用识别到的列（列名来自单据自身的标签）
+    cols = spec or [{"header": c["name"], "key": c["name"]} for c in columns_from_rows(rows)]
     headers = [str(c.get("header") or "") for c in cols]
     keys = [c.get("key") for c in cols]
+    tags = _tag_map(rows)
     wb = Workbook()
     ws = wb.active
-    ws.title = "票据明细"
+    ws.title = "单据明细"
 
     thin = Side(style="thin", color="BFBFBF")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
@@ -833,13 +958,11 @@ def _workbook_voucher(rows: list[dict], spec: list[dict] | None = None) -> bytes
         cell.border = border
     ws.row_dimensions[1].height = 30
 
-    widths = {"姓名": 9, "年龄": 6, "人员类别": 11, "医疗类别": 13, "医疗机构": 34,
-              "住院天数": 9, "入院日期": 12, "出院日期": 12, "结算日期": 12,
-              "医疗费用总额": 14, "统筹支付": 12, "大额支付": 12, "公务员补助": 12,
-              "账户支付": 11, "基金支付合计": 13, "个人自付": 12, "单位名称": 40,
-              "身份证号": 21, "凭证编号": 12, "图片": 22}
+    widths = {"姓名": 9, "年龄": 6, "编号": 20, "日期": 12, "金额": 13, "价税合计": 13,
+              "税额": 11, "单位名称": 40, "医院": 30, "证件号码": 21, "图片": 22,
+              "费用总额": 13, "基金支付合计": 13, "个人自付": 12}
     for idx, label in enumerate(headers, start=1):
-        ws.column_dimensions[get_column_letter(idx)].width = widths.get(label, 14)
+        ws.column_dimensions[get_column_letter(idx)].width = widths.get(label, max(12, min(24, len(label) * 2 + 6)))
 
     for row_no, row in enumerate(rows, start=1):
         values = []
@@ -851,10 +974,11 @@ def _workbook_voucher(rows: list[dict], spec: list[dict] | None = None) -> bytes
                 values.append(row_no)
                 continue
             value = row.get(key, "")
-            if key in AMOUNT_KEYS:
+            tag = tags.get(key, TAG_TEXT)
+            if tag == TAG_AMOUNT:
                 number = _num(str(value))
                 values.append(number if number is not None else None)
-            elif key in ("age", "days") and str(value).strip().isdigit():
+            elif str(value).strip().isdigit() and len(str(value).strip()) <= 4:
                 values.append(int(str(value).strip()))
             else:
                 values.append(value or "")
@@ -864,13 +988,14 @@ def _workbook_voucher(rows: list[dict], spec: list[dict] | None = None) -> bytes
             cell = ws.cell(row=r, column=col)
             cell.font = base
             cell.border = border
-            if key in AMOUNT_KEYS:
+            tag = tags.get(key or "", TAG_TEXT)
+            if tag == TAG_AMOUNT:
                 cell.number_format = "#,##0.00"
                 cell.alignment = Alignment(horizontal="right")
-            elif key in ("name", "age", "person", "kind", "days", "admit", "discharge", "settle", "__index"):
+            elif tag in (TAG_NAME, TAG_DATE, TAG_NO) or key == "__index":
                 cell.alignment = Alignment(horizontal="center")
             else:
-                cell.alignment = Alignment(vertical="center", wrap_text=key in ("hospital", "unit"))
+                cell.alignment = Alignment(vertical="center", wrap_text=True)
 
     last = ws.max_row
     if last >= 2:
@@ -879,7 +1004,7 @@ def _workbook_voucher(rows: list[dict], spec: list[dict] | None = None) -> bytes
         if len(headers) >= 2:
             ws.cell(row=total_row, column=2, value=f"{len(rows)} 笔").font = Font(bold=True, size=10)
         for idx, key in enumerate(keys, start=1):
-            if key not in AMOUNT_KEYS:
+            if tags.get(key or "") != TAG_AMOUNT:
                 continue
             values = [ws.cell(row=r, column=idx).value for r in range(2, last + 1)]
             numbers = [v for v in values if isinstance(v, (int, float))]
@@ -895,34 +1020,39 @@ def _workbook_voucher(rows: list[dict], spec: list[dict] | None = None) -> bytes
     if len(headers) >= 2:
         ws.freeze_panes = "C2"
 
-    ws2 = wb.create_sheet("按人汇总")
-    head2 = ["姓名", "笔数", "医疗费用总额", "基金支付合计", "个人自付"]
-    ws2.append(head2)
-    for cell in ws2[1]:
-        cell.fill = head_fill
-        cell.font = Font(bold=True, color="FFFFFF", size=10)
-        cell.border = border
-        cell.alignment = Alignment(horizontal="center")
-    people: dict[str, list] = {}
-    for row in rows:
-        name = row.get("name") or "未识别"
-        agg = people.setdefault(name, [0, 0.0, 0.0, 0.0])
-        agg[0] += 1
-        agg[1] += _num(str(row.get("total", ""))) or 0
-        agg[2] += _num(str(row.get("fund", ""))) or 0
-        agg[3] += _num(str(row.get("self", ""))) or 0
-    for name, agg in people.items():
-        ws2.append([name, agg[0], round(agg[1], 2), round(agg[2], 2), round(agg[3], 2)])
-        r = ws2.max_row
-        for col in range(1, 6):
-            cell = ws2.cell(row=r, column=col)
-            cell.font = base
+    # 按人/按单位汇总：只有认出了“姓名/单位”和金额列才做，不然跳过
+    group_key = next((k for k in ("姓名", "单位名称") if k in tags), None)
+    amount_keys = [k for k in keys if k and tags.get(k) == TAG_AMOUNT]
+    if group_key and amount_keys:
+        ws2 = wb.create_sheet("汇总")
+        head2 = [group_key, "笔数"] + amount_keys[:3]
+        ws2.append(head2)
+        for cell in ws2[1]:
+            cell.fill = head_fill
+            cell.font = Font(bold=True, color="FFFFFF", size=10)
             cell.border = border
-            if col >= 3:
-                cell.number_format = "#,##0.00"
-    for letter, width in {"A": 10, "B": 8, "C": 16, "D": 16, "E": 14}.items():
-        ws2.column_dimensions[letter].width = width
-    ws2.freeze_panes = "A2"
+            cell.alignment = Alignment(horizontal="center")
+        groups: dict[str, list] = {}
+        for row in rows:
+            name = row.get(group_key) or "未识别"
+            agg = groups.setdefault(name, [0] + [0.0] * len(amount_keys[:3]))
+            agg[0] += 1
+            for i, key in enumerate(amount_keys[:3], start=1):
+                agg[i] += _num(str(row.get(key, ""))) or 0
+        for name, agg in groups.items():
+            ws2.append([name, agg[0]] + [round(v, 2) for v in agg[1:]])
+            r = ws2.max_row
+            for col in range(1, len(head2) + 1):
+                cell = ws2.cell(row=r, column=col)
+                cell.font = base
+                cell.border = border
+                if col >= 3:
+                    cell.number_format = "#,##0.00"
+        ws2.column_dimensions["A"].width = 18
+        ws2.column_dimensions["B"].width = 8
+        for idx in range(3, len(head2) + 1):
+            ws2.column_dimensions[get_column_letter(idx)].width = 16
+        ws2.freeze_panes = "A2"
 
     note = wb.create_sheet("说明")
     note.append(["项目", "说明"])
@@ -934,9 +1064,9 @@ def _workbook_voucher(rows: list[dict], spec: list[dict] | None = None) -> bytes
         ("生成工具", "小米 OCR 本地客户端（Xiaomi-OCR-0，本机 Ollama，127.0.0.1）"),
         ("识别时间", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
         ("金额单位", "人民币元"),
-        ("基金支付合计", "凭证“基本基金支付合计” = 统筹支付 + 公务员补助 + 大额支付 + 账户支付"),
-        ("个人自付", "医疗费用总额 − 基金支付合计"),
-        ("注意", "OCR 结果请与原始凭证核对，标黄行表示金额勾稽不平"),
+        ("列名来源", "单据自身的文字标签；不同单据叫法不同就并列成两列"),
+        ("勾稽校验", "只在字段齐全时执行：合计=分项、价税合计=金额+税额；标黄表示对不上"),
+        ("注意", "OCR 结果请与原始单据核对"),
     ]
     for key, value in notes:
         note.append([key, value])
@@ -1162,7 +1292,7 @@ class Handler(BaseHTTPRequestHandler):
             if not headers:
                 _json_response(self, {"ok": False, "detail": "没读到表头（第一行是空的？）"}, 400)
                 return
-            mapping = auto_map(headers)
+            mapping = auto_map(headers, [c["name"] for c in columns_from_rows(_current_rows())])
             with JOB_LOCK:
                 STATE["header"] = headers
                 STATE["mapping"] = mapping
@@ -1212,7 +1342,7 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(raw, str):
                 raw = re.split(r"[\t,，;；|]+|\r?\n", raw)
             headers = [str(x).strip() for x in raw if str(x).strip()]
-            mapping = auto_map(headers) if headers else []
+            mapping = auto_map(headers, [c["name"] for c in columns_from_rows(_current_rows())]) if headers else []
             with JOB_LOCK:
                 STATE["header"] = headers
                 STATE["mapping"] = mapping
@@ -1227,7 +1357,7 @@ class Handler(BaseHTTPRequestHandler):
                 key = item.get("key")
                 clean.append({
                     "header": str(item.get("header") or ""),
-                    "key": key if key in {k for k, _ in FIELD_DEFS} else None,
+                    "key": str(key) if key else None,
                     "score": item.get("score", 1.0),
                 })
             with JOB_LOCK:
